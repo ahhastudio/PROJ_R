@@ -3,7 +3,7 @@ import type { CardId, Game } from './types';
 
 /** Up to three cards that can still rank up, in a seeded order. */
 export function makeOffer(g: Game): CardId[] {
-  const open = CARD_ORDER.filter((c) => g.cards[c] < CARDS[c].max);
+  const open = CARD_ORDER.filter((c) => CARDS[c].form === g.form && g.cards[c] < CARDS[c].max);
   return g.rng.shuffle([...open]).slice(0, 3);
 }
 

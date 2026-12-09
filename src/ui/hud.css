@@ -45,3 +45,17 @@ html, body { margin: 0; height: 100%; background: #030306; overflow: hidden; }
 .float.cold { color: var(--t-cold); }
 .float.hurt { color: var(--t-bad); }
 .float.info { color: var(--t-hot); }
+.float.fire { color: #ff9a4a; }
+.float.shock { color: #e8e070; }
+.float.poison { color: #9be060; }
+.float.miss { color: var(--t-dim); font-size: 12px; }
+.hud .ammo { color: var(--t-hot); }
+.hud .rage { color: var(--t-bad); }
+.hud .mana { color: var(--t-cold); }
+.hud .fire { color: #ff9a4a; }
+.hud .poison { color: #9be060; }
+.hud .shock { color: #e8e070; }
+.hud .skill .cost { color: var(--t-dim); }
+.hud .sheet { right: 12px; top: 50%; transform: translateY(-50%); min-width: 260px; }
+.hud .sheet .row { display: flex; justify-content: space-between; gap: 16px; }
+.hud .sheet .sub { color: var(--t-dim); border-top: 1px solid var(--t-line); margin-top: 4px; padding-top: 2px; }

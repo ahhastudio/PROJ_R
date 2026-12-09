@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import type { UnitKind } from '../sim/types';
+import type { FormId, UnitKind } from '../sim/types';
 
 /** The Quaternius UAL mannequin and its clips, loaded once. */
 export class FigureLibrary {
@@ -21,13 +21,26 @@ export class FigureLibrary {
   spawn(): THREE.Object3D { return cloneSkinned(this.scene); }
 }
 
-interface Look { body: string; height: number; girth: number; idle: string; walk: string; walkPace: number; attack: string; emissive?: string }
+interface Look {
+  body: string; height: number; girth: number; idle: string; walk: string; walkPace: number; attack: string; emissive?: string;
+  /** the skill motion (a spell, a shot) */
+  cast?: string;
+}
 
 /** Dummy foes are the mannequin made small or big. */
 const LOOKS: Record<UnitKind, Look> = {
   player: { body: '#8e9bb0', height: 1.75, girth: 1.2, idle: 'Spell_Simple_Idle_Loop', walk: 'Jog_Fwd_Loop', walkPace: 1.7, attack: 'Punch_Jab', emissive: '#0c1622' },
   imp: { body: '#8a3b2a', height: 1.15, girth: 1.25, idle: 'Zombie_Idle_Loop', walk: 'Zombie_Walk_Fwd_Loop', walkPace: 2.6, attack: 'Zombie_Scratch' },
   brute: { body: '#4b5243', height: 2.45, girth: 1.75, idle: 'Zombie_Idle_Loop', walk: 'Zombie_Walk_Fwd_Loop', walkPace: 1.6, attack: 'Melee_Hook' },
+  archer: { body: '#c8c0a4', height: 1.7, girth: 0.82, idle: 'Idle_Loop', walk: 'Walk_Loop', walkPace: 2.2, attack: 'Bow_Shoot' },
+  shaman: { body: '#5a3a6e', height: 1.5, girth: 1.0, idle: 'Spell_Simple_Idle_Loop', walk: 'Walk_Loop', walkPace: 2.2, attack: 'Spell_Simple_Shoot', emissive: '#1a0820' },
+};
+
+/** The player's body changes with the soul it carries. */
+export const FORM_LOOKS: Record<FormId, Look> = {
+  clone: { ...LOOKS.player, body: '#8e9bb0', idle: 'Pistol_Idle_Loop', attack: 'Punch_Jab', cast: 'Pistol_Shoot', emissive: '#0c1622' },
+  warrior: { ...LOOKS.player, body: '#9a5a3c', girth: 1.35, idle: 'Sword_Idle', attack: 'Sword_Regular_A', cast: 'Sword_Regular_C', emissive: '#1a0a04' },
+  mage: { ...LOOKS.player, body: '#5c7fb8', girth: 1.1, idle: 'Spell_Simple_Idle_Loop', attack: 'Punch_Jab', cast: 'Spell_Simple_Shoot', emissive: '#0a1a33' },
 };
 
 const ICE = new THREE.Color('#7fd4ff');
@@ -42,7 +55,7 @@ export class Figure {
   readonly root = new THREE.Group();
   private readonly mixer: THREE.AnimationMixer;
   private readonly mats: THREE.MeshStandardMaterial[] = [];
-  private readonly look: Look;
+  private look: Look;
   private current: THREE.AnimationAction | null = null;
   private loopName = '';
   private moveFrom = new THREE.Vector3();
@@ -121,7 +134,9 @@ export class Figure {
   }
 
   attack(): void { this.playOnce(this.look.attack, 1.6); }
-  cast(): void { this.playOnce('Spell_Simple_Shoot', 1.5); }
+  cast(clip?: string): void { this.playOnce(clip ?? this.look.cast ?? 'Spell_Simple_Shoot', 1.5); }
+  /** a new soul: new colour and stance (the size stays) */
+  setLook(look: Look): void { this.look = look; this.loopName = ''; }
   hurt(): void {
     this.flash = 0.18;
     if (!this.frozen && !this.dead) this.playOnce('Hit_Chest', 1.8);

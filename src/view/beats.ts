@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import type { Beat, Pos } from '../sim/types';
+import { FORMS } from '../sim/defs';
+import type { Beat, Element, FormId, Pos } from '../sim/types';
 import { STEP_TIME, type Figure } from './figures';
 import type { GroundFx } from './groundFx';
-import type { FxHandle, PixelFxLayer } from './pixelFx';
+import type { FxHandle, FxId, PixelFxLayer } from './pixelFx';
 import { CELL, cellToWorld } from './scene';
 
 /** seconds between rings of a chain */
@@ -16,9 +17,17 @@ export interface BeatHost {
   scene: THREE.Object3D;
   camera: THREE.Camera;
   figure(id: number): Figure | undefined;
-  floatText(at: THREE.Vector3, text: string, kind: 'dmg' | 'cold' | 'info' | 'hurt'): void;
+  floatText(at: THREE.Vector3, text: string, kind: FloatKind): void;
   shake(amount: number): void;
+  /** a figure for a unit that appeared mid-turn (a summon) */
+  spawn(id: number, at: Pos): void;
+  /** the player took a soul */
+  soul(form: FormId): void;
 }
+
+export type FloatKind = 'dmg' | 'cold' | 'fire' | 'shock' | 'poison' | 'info' | 'hurt' | 'miss';
+const ELEMENT_FLOAT: Record<Element, FloatKind> = { phys: 'dmg', cold: 'cold', fire: 'fire', shock: 'shock', poison: 'poison' };
+const SHOT_FX = { bullet: 'bullet', arrow: 'arrow', fire: 'fireball', frost: 'lance' } as const;
 
 interface Timed { at: number; run: () => void }
 
@@ -47,17 +56,18 @@ export class BeatPlayer {
       const moveAt = prevOnlyMoves ? prevStart : start;
       let lead = 0;
       const cast = list.find((b) => b.k === 'cast');
-      const bolt = list.find((b) => b.k === 'bolt');
+      const shot = list.find((b) => b.k === 'shot');
       if (cast) lead = CAST_LEAD;
-      if (bolt && bolt.k === 'bolt') lead += flightTime(bolt.from, bolt.to);
+      if (shot && shot.k === 'shot') lead = Math.max(lead, CAST_LEAD) + flightTime(shot.from, shot.to);
+      if (list.some((b) => b.k === 'leap')) lead = Math.max(lead, CAST_LEAD + STEP_TIME * 1.4);
       if (list.some((b) => b.k === 'attack')) lead = Math.max(lead, 0.14);
       let last = start, other = false;
       for (const b of list) {
         let at: number;
         if (b.k === 'move') { at = moveAt; end = Math.max(end, at + STEP_TIME); }
         else {
-          const early = b.k === 'cast' || b.k === 'attack' || b.k === 'thaw';
-          at = start + (b.k === 'bolt' ? CAST_LEAD : early ? 0 : lead + b.depth * CHAIN_STEP);
+          const early = b.k === 'cast' || b.k === 'attack' || b.k === 'thaw' || b.k === 'wake';
+          at = start + (b.k === 'shot' || b.k === 'leap' ? (cast ? CAST_LEAD : 0.14) : early ? 0 : lead + b.depth * CHAIN_STEP);
           last = Math.max(last, at);
           other = true;
         }
@@ -91,38 +101,56 @@ export class BeatPlayer {
   private apply(b: Beat): void {
     const h = this.host, fx = h.fx;
     switch (b.k) {
-      case 'move': {
-        h.figure(b.unit)?.moveTo3(cellToWorld(b.to.x, b.to.y));
-        break;
-      }
+      case 'move': h.figure(b.unit)?.moveTo3(cellToWorld(b.to.x, b.to.y)); break;
       case 'attack': {
         const a = h.figure(b.unit), t = h.figure(b.target);
-        if (a && t) { a.face(t.root.position); a.attack(); }
+        if (!a || !t) break;
+        a.face(t.root.position);
+        a.attack();
+        if (!b.ranged && b.unit === 0) fx.play('slash', t.root.position.clone().setY(0.9), { scale: 0.6, flip: Math.random() < 0.5 });
         break;
       }
-      case 'cast': {
+      case 'cast': this.cast(b); break;
+      case 'shot': {
+        if (b.kind === 'bullet') fx.play('muzzle', cellToWorld(b.from.x, b.from.y).setY(1.1), { scale: 0.45, angle: screenAngle(h.camera, cellToWorld(b.from.x, b.from.y), cellToWorld(b.to.x, b.to.y)) });
+        this.fly(b.from, b.to, b.kind === 'bullet' ? 0.5 : 0.9, SHOT_FX[b.kind]);
+        break;
+      }
+      case 'shard': this.fly(b.from, b.to, 0.55); break;
+      case 'jump': this.fly(b.from, b.to, 0.8); break;
+      case 'arc': fx.play('zap', cellToWorld(b.to.x, b.to.y).setY(0.9)); break;
+      case 'leap': {
         const f = h.figure(b.unit);
         if (!f) break;
-        if (b.skill !== 'nova') f.face(cellToWorld(b.at.x, b.at.y));
-        f.cast();
-        if (b.skill === 'nova') {
-          h.ground.nova(f.root.position.clone(), 0.12);
-          fx.play('chill', f.root.position.clone().setY(0.3), { delay: 0.12, scale: 0.8 });
-          h.shake(0.12);
-        }
+        f.cast('NinjaJump_Start');
+        f.moveTo3(cellToWorld(b.to.x, b.to.y));
+        const at = cellToWorld(b.to.x, b.to.y);
+        setTimeout(() => { fx.play('smash', at.clone().setY(0.2)); h.ground.shock(at); h.shake(0.3); }, STEP_TIME * 1000);
         break;
       }
-      case 'bolt': this.fly(b.from, b.to, 1); break;
-      case 'shard': this.fly(b.from, b.to, 0.55); break;
-      case 'leap': this.fly(b.from, b.to, 0.8); break;
       case 'hit': {
         const f = h.figure(b.unit);
         if (!f) break;
         f.hurt();
         const p = f.root.position.clone();
-        fx.play(b.cold ? 'coldHit' : 'hit', p.clone().setY(0.6 * f.height), { flip: Math.random() < 0.5 });
-        h.floatText(p.setY(f.height + 0.4), `${b.dmg}`, b.unit === 0 ? 'hurt' : b.cold ? 'cold' : 'dmg');
+        const spark: FxId = b.element === 'cold' ? 'coldHit' : b.element === 'shock' ? 'zap' : 'hit';
+        fx.play(spark, p.clone().setY(0.6 * f.height), { flip: Math.random() < 0.5 });
+        const kind = b.unit === 0 ? 'hurt' : ELEMENT_FLOAT[b.element];
+        h.floatText(p.setY(f.height + 0.4), b.crit ? `${b.dmg}!` : `${b.dmg}`, kind);
         if (b.unit === 0) h.shake(0.25);
+        else if (b.crit) h.shake(0.15);
+        break;
+      }
+      case 'miss': {
+        const f = h.figure(b.unit);
+        if (f) h.floatText(f.root.position.clone().setY(f.height + 0.4), '빗나감', 'miss');
+        break;
+      }
+      case 'status': {
+        const f = h.figure(b.unit);
+        if (!f) break;
+        const s = fx.play(b.status, f.root.position.clone(), { scale: f.height / 1.6 });
+        setTimeout(() => s.stop(), 1400);
         break;
       }
       case 'freeze': {
@@ -149,6 +177,30 @@ export class BeatPlayer {
         if (b.shatter) { fx.play('shatterDeath', p); fx.play('shatter', p, { flip: Math.random() < 0.5 }); h.shake(0.18); }
         else fx.play('poof', p);
         f.die();
+        break;
+      }
+      case 'spawn': {
+        h.spawn(b.unit, b.at);
+        fx.play('summon', cellToWorld(b.at.x, b.at.y));
+        break;
+      }
+      case 'wake': {
+        const f = h.figure(b.unit);
+        if (f) h.floatText(f.root.position.clone().setY(f.height + 0.5), '!', 'hurt');
+        break;
+      }
+      case 'reload': {
+        const p = this.at(b.unit);
+        h.floatText(p.setY(2.3), '장전', 'info');
+        break;
+      }
+      case 'soul': {
+        const p = cellToWorld(b.at.x, b.at.y);
+        fx.play('soul', p);
+        fx.play('level', p, { delay: 0.2 });
+        h.soul(b.form);
+        h.floatText(p.setY(2.6), FORMS[b.form].name, 'info');
+        h.shake(0.2);
         break;
       }
       case 'blizzard': {
@@ -191,9 +243,42 @@ export class BeatPlayer {
     }
   }
 
-  private fly(from: Pos, to: Pos, scale: number): void {
+  private cast(b: Extract<Beat, { k: 'cast' }>): void {
+    const h = this.host, fx = h.fx, f = h.figure(b.unit);
+    if (!f) return;
+    const self = b.skill === 'nova' || b.skill === 'whirl' || b.skill === 'reload';
+    if (!self) f.face(cellToWorld(b.at.x, b.at.y));
+    const p = f.root.position.clone();
+    switch (b.skill) {
+      case 'reload': f.cast('Pistol_Reload'); break;
+      case 'heavy': {
+        f.attack();
+        const t = cellToWorld(b.at.x, b.at.y).setY(0.9);
+        fx.play('slash', t, { scale: 0.9, flip: Math.random() < 0.5 });
+        h.shake(0.15);
+        break;
+      }
+      case 'whirl':
+        f.cast('Sword_Regular_Combo');
+        fx.play('spin', p.clone().setY(0.6), { scale: 1.1 });
+        h.ground.shock(p, 0.05);
+        h.shake(0.2);
+        break;
+      case 'leap': break;
+      case 'nova':
+        f.cast();
+        h.ground.nova(p, 0.12);
+        fx.play('chill', p.setY(0.3), { delay: 0.12, scale: 0.8 });
+        h.shake(0.12);
+        break;
+      case 'summon': f.cast('Spell_Simple_Shoot'); break;
+      default: f.cast();
+    }
+  }
+
+  private fly(from: Pos, to: Pos, scale: number, id: FxId = 'lance'): void {
     const a = cellToWorld(from.x, from.y).setY(1.1), b = cellToWorld(to.x, to.y).setY(1.0);
-    const fx = this.host.fx.play('lance', a, { scale, angle: screenAngle(this.host.camera, a, b) });
+    const fx = this.host.fx.play(id, a, { scale, angle: screenAngle(this.host.camera, a, b) });
     this.flights.push({ fx, from: a, to: b, t: 0, dur: Math.max(0.05, a.distanceTo(b) / BOLT_SPEED) });
   }
 }

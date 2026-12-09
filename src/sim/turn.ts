@@ -1,9 +1,14 @@
 import { pickCard } from './cards';
-import { checkLevel, foesAlive, inBlizzard, runChain, unitAt, type ChainEvent } from './chain';
-import { BLIZZARD, BOLT, FOES, NOVA, SKILLS } from './defs';
-import { canStep, chebyshev, distanceMap, isFloor, ray, sees, STEPS } from './floor';
-import { canSee, updateSight } from './game';
-import type { Action, Beat, Game, Pos, SkillId, Unit } from './types';
+import { checkLevel, foesAlive, inBlizzard, isFoe, nameOf, runChain, unitAt, type ChainEvent } from './chain';
+import { strike } from './combat';
+import { BLIZZARD, BURN, FORMS, MANA_MAX } from './defs';
+import { canStep } from './floor';
+import { foesTurn, noise } from './foes';
+import { canSee, setForm, updateSight } from './game';
+import { blow, cast } from './skills';
+import type { Action, Beat, Game, SkillId } from './types';
+
+export { castable, blocked, traceShot } from './skills';
 
 /** Phases of one turn, in play order. */
 export const PHASE = { player: 0, foes: 1, round: 2 } as const;
@@ -32,66 +37,32 @@ export function act(g: Game, action: Action): Beat[] | null {
 function playerAction(g: Game, action: Exclude<Action, { a: 'pick' }>, emit: (b: Beat) => void): boolean {
   const p = g.player;
   if (action.a === 'wait') return true;
-  if (action.a === 'step') {
-    const tx = p.x + action.dx, ty = p.y + action.dy;
-    const foe = unitAt(g, tx, ty);
-    if (foe && foe.kind !== 'player') {
-      emit({ k: 'attack', unit: p.id, target: foe.id, phase: PHASE.player, depth: 0 });
-      runChain(g, [{ e: 'hit', src: 'melee', target: foe, dmg: p.melee, chill: 0, depth: 0 }], PHASE.player, emit);
-      return true;
-    }
-    if (!canStep(g.floor, p.x, p.y, action.dx, action.dy)) return false;
-    emit({ k: 'move', unit: p.id, from: { x: p.x, y: p.y }, to: { x: tx, y: ty }, phase: PHASE.player, depth: 0 });
-    p.x = tx; p.y = ty;
-    updateSight(g);
+  if (action.a === 'cast') return cast(g, action.skill, action.at, emit);
+  const tx = p.x + action.dx, ty = p.y + action.dy;
+  const foe = unitAt(g, tx, ty);
+  if (foe && isFoe(foe)) {
+    emit({ k: 'attack', unit: p.id, target: foe.id, ranged: false, phase: PHASE.player, depth: 0 });
+    blow(g, p, foe, strike(g, p, foe, { spec: FORMS[g.form].bump, src: 'melee' }), PHASE.player, emit);
+    noise(g, p, 3);
     return true;
   }
-  return cast(g, action.skill, action.at, emit);
-}
-
-/** Can the player cast this skill at this cell now? */
-export function castable(g: Game, skill: SkillId, at: Pos): boolean {
-  const d = SKILLS[skill], p = g.player;
-  if (g.cooldowns[skill] > 0) return false;
-  if (!d.aimed) return true;
-  if (chebyshev(p, at) > d.range || (at.x === p.x && at.y === p.y)) return false;
-  if (!isFloor(g.floor, at.x, at.y) || !canSee(g, at.x, at.y)) return false;
-  return sees(g.floor, p, at);
-}
-
-function cast(g: Game, skill: SkillId, at: Pos, emit: (b: Beat) => void): boolean {
-  if (!castable(g, skill, at)) return false;
-  const p = g.player, phase = PHASE.player;
-  g.cooldowns[skill] = SKILLS[skill].cooldown;
-  emit({ k: 'cast', unit: p.id, skill, at, phase, depth: 0 });
-  if (skill === 'bolt') {
-    const { end, target } = traceBolt(g, p, at);
-    emit({ k: 'bolt', from: { x: p.x, y: p.y }, to: end, phase, depth: 0 });
-    if (target) runChain(g, [{ e: 'hit', src: 'bolt', target, dmg: BOLT.dmg, chill: BOLT.chill, depth: 0, leaps: g.cards.conduction }], phase, emit);
-  } else if (skill === 'nova') {
-    const start: ChainEvent[] = foesAlive(g).filter((u) => chebyshev(u, p) === 1)
-      .map((target) => ({ e: 'hit', src: 'nova', target, dmg: NOVA.dmg, chill: NOVA.chill, depth: 0 }));
-    runChain(g, start, phase, emit);
-  } else {
-    const b = { id: g.nextId++, x: at.x, y: at.y, rounds: BLIZZARD.rounds };
-    g.blizzards.push(b);
-    emit({ k: 'blizzard', id: b.id, at: { x: b.x, y: b.y }, rounds: b.rounds, phase, depth: 0 });
-  }
+  if (!canStep(g.floor, p.x, p.y, action.dx, action.dy)) return false;
+  emit({ k: 'move', unit: p.id, from: { x: p.x, y: p.y }, to: { x: tx, y: ty }, phase: PHASE.player, depth: 0 });
+  p.x = tx; p.y = ty;
+  updateSight(g);
+  absorbSoul(g, emit);
   return true;
 }
 
-/** A bolt flies along the line toward `at` and on past it to its range: the first foe it meets takes it. */
-export function traceBolt(g: Game, from: Pos, at: Pos): { end: Pos; target?: Unit } {
-  const range = SKILLS.bolt.range;
-  const far = { x: from.x + (at.x - from.x) * 8, y: from.y + (at.y - from.y) * 8 };
-  let end: Pos = { x: from.x, y: from.y };
-  for (const c of ray(from, far)) {
-    if (chebyshev(from, c) > range || !isFloor(g.floor, c.x, c.y)) break;
-    end = c;
-    const u = unitAt(g, c.x, c.y);
-    if (u && u.kind !== 'player') return { end, target: u };
-  }
-  return { end };
+/** Stepping onto a soul stone: the body takes that class. */
+function absorbSoul(g: Game, emit: (b: Beat) => void): void {
+  const p = g.player, i = g.souls.findIndex((s) => s.x === p.x && s.y === p.y);
+  if (i < 0) return;
+  const s = g.souls[i]!;
+  g.souls.splice(i, 1);
+  setForm(g, s.form);
+  emit({ k: 'soul', form: s.form, at: { x: p.x, y: p.y }, phase: PHASE.player, depth: 1 });
+  g.log.push(`영혼 흡수 · ${FORMS[s.form].name}`);
 }
 
 function finishTurn(g: Game, emit: (b: Beat) => void): void {
@@ -102,44 +73,8 @@ function finishTurn(g: Game, emit: (b: Beat) => void): void {
   else if (foesAlive(g).length === 0) g.over = 'cleared';
 }
 
-function foesTurn(g: Game, emit: (b: Beat) => void): void {
-  const p = g.player, phase = PHASE.foes;
-  let dist: Int16Array | null = null;
-  for (const u of foesAlive(g)) {
-    if (p.hp <= 0) return;
-    if (u.frozen) {
-      u.frozen = false;
-      emit({ k: 'thaw', unit: u.id, phase, depth: 0 });
-      continue;
-    }
-    if (!u.awake && canSee(g, u.x, u.y)) u.awake = true;
-    if (!u.awake) continue;
-    const dx = p.x - u.x, dy = p.y - u.y;
-    if (chebyshev(u, p) === 1 && canStep(g.floor, u.x, u.y, dx, dy)) {
-      emit({ k: 'attack', unit: u.id, target: p.id, phase, depth: 0 });
-      p.hp -= u.melee;
-      emit({ k: 'hit', unit: p.id, dmg: u.melee, cold: false, hp: Math.max(0, p.hp), phase, depth: 0 });
-      g.log.push(`${FOES[u.kind as keyof typeof FOES].name} 공격 ${u.melee}`);
-      continue;
-    }
-    dist ??= distanceMap(g.floor, p);
-    const here = dist[u.y * g.floor.w + u.x]!;
-    let best: Pos | null = null, bestD = here < 0 ? Infinity : here;
-    for (const [sx, sy] of STEPS) {
-      const nx = u.x + sx, ny = u.y + sy;
-      if (!canStep(g.floor, u.x, u.y, sx, sy) || unitAt(g, nx, ny)) continue;
-      const d = dist[ny * g.floor.w + nx]!;
-      if (d >= 0 && d < bestD) { bestD = d; best = { x: nx, y: ny }; }
-    }
-    if (!best) continue;
-    emit({ k: 'move', unit: u.id, from: { x: u.x, y: u.y }, to: best, phase, depth: 0 });
-    u.x = best.x; u.y = best.y;
-  }
-}
-
 function roundEnd(g: Game, emit: (b: Beat) => void): void {
-  const phase = PHASE.round;
-  const p = g.player;
+  const phase = PHASE.round, p = g.player;
   for (const b of [...g.blizzards]) {
     if (g.cards.winter >= 3 && (b.x !== p.x || b.y !== p.y)) {
       b.x = p.x; b.y = p.y;
@@ -148,7 +83,7 @@ function roundEnd(g: Game, emit: (b: Beat) => void): void {
     emit({ k: 'blizzardTick', id: b.id, at: { x: b.x, y: b.y }, phase, depth: 0 });
     const dmg = BLIZZARD.dmg + (g.cards.winter >= 2 ? 1 : 0);
     const start: ChainEvent[] = foesAlive(g).filter((u) => inBlizzard(b, u))
-      .map((target) => ({ e: 'hit', src: 'blizzard', target, dmg, chill: BLIZZARD.chill, depth: 0 }));
+      .map((target) => ({ e: 'hit', src: 'blizzard', target, dmg, element: 'cold', chill: BLIZZARD.chill, depth: 0 }));
     runChain(g, start, phase, emit);
     b.rounds -= 1;
     if (b.rounds <= 0) {
@@ -156,5 +91,25 @@ function roundEnd(g: Game, emit: (b: Beat) => void): void {
       emit({ k: 'blizzardEnd', id: b.id, phase, depth: 0 });
     }
   }
-  for (const s of Object.keys(g.cooldowns) as SkillId[]) g.cooldowns[s] = Math.max(0, g.cooldowns[s] - 1);
+  tickStatuses(g, emit);
+  for (const s of Object.keys(g.cooldowns) as SkillId[]) g.cooldowns[s] = Math.max(0, (g.cooldowns[s] ?? 0) - 1);
+  if (g.form === 'mage') g.mana = Math.min(MANA_MAX, g.mana + 1);
+  if (g.form === 'warrior' && !foesAlive(g).some((u) => u.awake && canSee(g, u.x, u.y))) g.rage = Math.max(0, g.rage - 1);
+}
+
+/** Burns and poison bite at the end of each round. */
+function tickStatuses(g: Game, emit: (b: Beat) => void): void {
+  for (const u of g.units) {
+    if (u.dead) continue;
+    if (u.burn > 0) {
+      u.burn -= 1;
+      runChain(g, [{ e: 'hit', src: 'burn', target: u, dmg: BURN.dmg, element: 'fire', chill: 0, depth: 0 }], PHASE.round, emit);
+    }
+    if (!u.dead && u.poison > 0) {
+      const dmg = u.poison;
+      u.poison -= 1;
+      runChain(g, [{ e: 'hit', src: 'poison', target: u, dmg, element: 'poison', chill: 0, depth: 0 }], PHASE.round, emit);
+    }
+  }
+  if (g.player.dead) g.log.push(`${nameOf(g.player)} 사망`);
 }

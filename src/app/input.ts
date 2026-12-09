@@ -6,6 +6,8 @@ export interface InputHandlers {
   confirm(): void;
   cancel(): void;
   restart(): void;
+  /** the status window */
+  sheet(): void;
   hover(e: MouseEvent): void;
   click(e: MouseEvent): void;
   wheel(delta: number): void;
@@ -43,6 +45,7 @@ export function bindInput(h: InputHandlers): () => [number, number] | null {
     if (e.code === 'Enter' || e.code === 'NumpadEnter') { h.confirm(); return; }
     if (e.code === 'Escape') { h.cancel(); return; }
     if (e.code === 'KeyR') h.restart();
+    if (e.code === 'KeyI') h.sheet();
   });
   addEventListener('mousemove', h.hover);
   addEventListener('mousedown', (e) => { if (e.button === 0) h.click(e); else if (e.button === 2) h.cancel(); });

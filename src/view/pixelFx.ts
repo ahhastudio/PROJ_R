@@ -13,6 +13,19 @@ import * as shatterDeath from '@pixelfx/fx/spawn/shatter-death.js';
 import * as poof from '@pixelfx/fx/spawn/poof.js';
 import * as torch from '@pixelfx/fx/fire/torch.js';
 import * as levelUp from '@pixelfx/fx/ui/level-up.js';
+import * as bulletTracer from '@pixelfx/fx/projectiles/bullet-tracer.js';
+import * as arrow from '@pixelfx/fx/projectiles/arrow.js';
+import * as muzzlePistol from '@pixelfx/fx/projectiles/muzzle-pistol.js';
+import * as fireball from '@pixelfx/fx/fire/fireball.js';
+import * as burning from '@pixelfx/fx/status/burning.js';
+import * as poisoned from '@pixelfx/fx/status/poisoned.js';
+import * as electrified from '@pixelfx/fx/lightning/electrified.js';
+import * as zapHit from '@pixelfx/fx/lightning/zap-hit.js';
+import * as swordSlash from '@pixelfx/fx/melee/sword-slash.js';
+import * as spinSlash from '@pixelfx/fx/melee/spin-slash.js';
+import * as hammerSmash from '@pixelfx/fx/melee/hammer-smash.js';
+import * as soulRise from '@pixelfx/fx/spawn/soul-rise.js';
+import * as summonRise from '@pixelfx/fx/spawn/summon-rise.js';
 
 /** pixelfx pixels per world unit: its stock actor (~40 px) stands about as tall as a mannequin. */
 export const PX_PER_UNIT = 24;
@@ -38,6 +51,19 @@ export const FX = {
   poof: { mod: poof, scale: 1 },
   torch: { mod: torch, scale: 0.55 },
   level: { mod: levelUp, scale: 0.9 },
+  bullet: { mod: bulletTracer, scale: 0.5 },
+  arrow: { mod: arrow, scale: 0.6 },
+  muzzle: { mod: muzzlePistol, scale: 0.5 },
+  fireball: { mod: fireball, scale: 0.55 },
+  burn: { mod: burning, scale: 0.7 },
+  poison: { mod: poisoned, scale: 0.7 },
+  shock: { mod: electrified, scale: 0.7 },
+  zap: { mod: zapHit, scale: 0.8 },
+  slash: { mod: swordSlash, scale: 0.7 },
+  spin: { mod: spinSlash, scale: 0.8 },
+  smash: { mod: hammerSmash, scale: 0.9 },
+  soul: { mod: soulRise, scale: 1 },
+  summon: { mod: summonRise, scale: 0.8 },
 } satisfies Record<string, FxEntry>;
 export type FxId = keyof typeof FX;
 

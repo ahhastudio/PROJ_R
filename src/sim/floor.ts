@@ -3,7 +3,11 @@ import type { Floor, Pos, Torch } from './types';
 
 export const idx = (f: Floor, x: number, y: number): number => y * f.w + x;
 export const inside = (f: Floor, x: number, y: number): boolean => x >= 0 && y >= 0 && x < f.w && y < f.h;
+/** walkable: open floor */
 export const isFloor = (f: Floor, x: number, y: number): boolean => inside(f, x, y) && f.cells[idx(f, x, y)] === 1;
+/** sight passes: floor or cover */
+export const isClear = (f: Floor, x: number, y: number): boolean => inside(f, x, y) && f.cells[idx(f, x, y)] !== 0;
+export const isCover = (f: Floor, x: number, y: number): boolean => inside(f, x, y) && f.cells[idx(f, x, y)] === 2;
 
 /** Rooms joined in order by L-shaped corridors, so every room reaches every other. */
 export function makeFloor(rng: Rng, w = 48, h = 36, tries = 60, maxRooms = 10): Floor {
@@ -27,7 +31,24 @@ export function makeFloor(rng: Rng, w = 48, h = 36, tries = 60, maxRooms = 10): 
     line(corner, b, dig);
   }
   f.torches = placeTorches(f, rng);
+  placeCover(f, rng);
   return f;
+}
+
+/** Cover objects inside rooms (not the first), never on a room's edge so doorways stay open. */
+function placeCover(f: Floor, rng: Rng): void {
+  for (const r of f.rooms.slice(1)) {
+    if (r.w < 5 || r.h < 5) continue;
+    const n = rng.int(1, 3);
+    for (let i = 0; i < n; i++) {
+      const x = rng.int(r.x + 1, r.x + r.w - 2), y = rng.int(r.y + 1, r.y + r.h - 2);
+      // keep a free cell all round so cover never walls off a path
+      let crowded = false;
+      for (const [dx, dy] of STEPS) if (f.cells[idx(f, x + dx, y + dy)] === 2) crowded = true;
+      const c = center(r);
+      if (!crowded && (x !== c.x || y !== c.y)) f.cells[idx(f, x, y)] = 2;
+    }
+  }
 }
 
 export const center = (r: { x: number; y: number; w: number; h: number }): Pos => ({ x: r.x + Math.floor(r.w / 2), y: r.y + Math.floor(r.h / 2) });
@@ -87,7 +108,7 @@ export function ray(a: Pos, b: Pos): Pos[] {
 /** Can a see b? Walls block, but the end cell itself may be a wall. */
 export function sees(f: Floor, a: Pos, b: Pos): boolean {
   const path = ray(a, b);
-  for (let i = 0; i < path.length - 1; i++) if (!isFloor(f, path[i]!.x, path[i]!.y)) return false;
+  for (let i = 0; i < path.length - 1; i++) if (!isClear(f, path[i]!.x, path[i]!.y)) return false;
   return true;
 }
 

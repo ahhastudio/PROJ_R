@@ -12,6 +12,10 @@ export class Rng {
   int(lo: number, hi: number): number {
     return lo + Math.floor(this.next() * (hi - lo + 1));
   }
+  /** true with probability p */
+  chance(p: number): boolean {
+    return this.next() < p;
+  }
   pick<T>(list: readonly T[]): T {
     const v = list[Math.floor(this.next() * list.length)];
     if (v === undefined) throw new Error('pick from empty list');

@@ -95,4 +95,20 @@ export class GroundFx {
     flash.position.set(at.x, 1.4, at.z);
     this.add(flash, 0.6, (t) => { flash.intensity = 30 * Math.max(0, 1 - t / 0.6) * Math.min(1, t / 0.05); }, delay);
   }
+
+  /** A plain shockwave: a ring racing out over the floor and a flash in `color` (slams, whirlwinds). */
+  shock(at: THREE.Vector3, delay = 0, color = '#ffb070'): void {
+    const reach = CELL * 1.5;
+    const ringMat = new THREE.MeshBasicMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+    const ring = new THREE.Mesh(RING_GEO, ringMat);
+    ring.position.set(at.x, 0.06, at.z);
+    this.add(ring, 0.4, (t) => {
+      const k = Math.min(1, t / 0.22);
+      ring.scale.setScalar(0.3 + (reach - 0.3) * (1 - (1 - k) ** 3));
+      ringMat.opacity = t < 0.22 ? 1 : Math.max(0, 1 - (t - 0.22) / 0.18);
+    }, delay);
+    const flash = new THREE.PointLight(color, 0, 10, 1.8);
+    flash.position.set(at.x, 1.2, at.z);
+    this.add(flash, 0.4, (t) => { flash.intensity = 24 * Math.max(0, 1 - t / 0.4); }, delay);
+  }
 }

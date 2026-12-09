@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import '../ui/hud.css';
-import { SKILL_ORDER, SKILLS } from '../sim/defs';
-import { foesAlive } from '../sim/chain';
+import { FORMS, SKILLS } from '../sim/defs';
+import { foesAlive, unitAt } from '../sim/chain';
+import { hitChance } from '../sim/combat';
 import { newGame } from '../sim/game';
 import { act, castable } from '../sim/turn';
-import type { Game, Pos, SkillId } from '../sim/types';
-import { FloatTexts, Hud } from '../ui/hud';
+import type { FormId, Game, Pos, SkillId } from '../sim/types';
+import { FloatTexts, Hud, type AimInfo } from '../ui/hud';
 import { BeatPlayer } from '../view/beats';
 import { DungeonView, loadDungeonKit, type DungeonKit } from '../view/dungeon';
-import { Figure, FigureLibrary } from '../view/figures';
+import { Figure, FigureLibrary, FORM_LOOKS } from '../view/figures';
 import { GroundFx } from '../view/groundFx';
 import { DungeonLights } from '../view/lights';
 import { TargetMarks } from '../view/marks';
@@ -34,6 +35,7 @@ interface Run {
   lights: DungeonLights;
   beats: BeatPlayer;
   aim: { skill: SkillId; at: Pos } | null;
+  souls: Map<string, THREE.Object3D>;
 }
 
 let run: Run | null = null;
@@ -45,7 +47,11 @@ stage.scene.add(marks.group);
 
 function startRun(kit: DungeonKit, lib: FigureLibrary): void {
   if (run) stage.scene.remove(run.world);
-  const g = newGame({ seed: Number(params.get('seed') ?? Math.floor(Math.random() * 1e9)), allCards: params.get('cards') === 'all', pack: params.has('pack') });
+  const form = params.get('form') as FormId | null;
+  const g = newGame({
+    seed: Number(params.get('seed') ?? Math.floor(Math.random() * 1e9)), allCards: params.get('cards') === 'all', pack: params.has('pack'),
+    form: form && form in FORMS ? form : undefined,
+  });
   const world = new THREE.Group();
   const fx = new PixelFxLayer(Number(params.get('fx') ?? 1), Number(params.get('glow') ?? 0.6));
   const ground = new GroundFx();
@@ -57,8 +63,16 @@ function startRun(kit: DungeonKit, lib: FigureLibrary): void {
     const f = new Figure(lib, u.kind);
     f.place(cellToWorld(u.x, u.y));
     if (u.kind !== 'player') f.setYaw(Math.random() * Math.PI * 2);
+    else f.setLook(FORM_LOOKS[g.form]);
     figures.set(u.id, f);
     world.add(f.root);
+  }
+  const souls = new Map<string, THREE.Object3D>();
+  for (const s of g.souls) {
+    const stone = soulStone(s.form);
+    stone.position.copy(cellToWorld(s.x, s.y));
+    souls.set(`${s.x},${s.y}`, stone);
+    world.add(stone);
   }
   stage.scene.add(world);
   const beats = new BeatPlayer({
@@ -66,8 +80,24 @@ function startRun(kit: DungeonKit, lib: FigureLibrary): void {
     figure: (id) => figures.get(id),
     floatText: (p, text, kind) => floats.add(p.x, p.y, p.z, text, kind),
     shake: (a) => { shake = Math.max(shake, a); },
+    spawn: (id, at) => {
+      const u = g.units.find((x) => x.id === id);
+      if (!u || figures.has(id)) return;
+      const f = new Figure(lib, u.kind);
+      f.place(cellToWorld(at.x, at.y));
+      figures.set(id, f);
+      world.add(f.root);
+    },
+    soul: (form) => {
+      figures.get(0)?.setLook(FORM_LOOKS[form]);
+      for (const [k, stone] of souls) {
+        if (g.souls.some((s) => `${s.x},${s.y}` === k)) continue;
+        world.remove(stone);
+        souls.delete(k);
+      }
+    },
   });
-  run = { g, world, fx, ground, figures, dungeon, lights, beats, aim: null };
+  run = { g, world, fx, ground, figures, dungeon, lights, beats, aim: null, souls };
   dungeon.updateFog(g.seen, g.visible);
   hud.render(g, null);
   if (params.get('demo') === 'fx') demo = fxDemo(fx, cellToWorld(g.player.x, g.player.y));
@@ -93,11 +123,34 @@ function send(action: Parameters<typeof act>[1]): boolean {
 function beginAim(skill: SkillId): void {
   if (!run || run.g.offer || run.g.over) return;
   const g = run.g;
-  if (!SKILLS[skill].aimed) { send({ a: 'cast', skill, at: { x: g.player.x, y: g.player.y } }); return; }
+  if (SKILLS[skill].aim === 'self') { send({ a: 'cast', skill, at: { x: g.player.x, y: g.player.y } }); return; }
   if (run.aim?.skill === skill) { send({ a: 'cast', skill, at: run.aim.at }); return; }
   const targets = aimTargets(g, skill);
   run.aim = { skill, at: targets[0] ?? { x: g.player.x + 1, y: g.player.y } };
   showAim();
+}
+
+/** The odds of a weapon skill at the foe under the aim; spells always land. */
+function aimInfo(g: Game, skill: SkillId, at: Pos): AimInfo {
+  const t = unitAt(g, at.x, at.y);
+  const weapon = skill === 'shoot' || skill === 'aimed' || skill === 'heavy';
+  if (!weapon || !t || t.kind === 'player') return { skill, chance: null };
+  const mods = skill === 'aimed' ? { acc: 30, ignoreCover: true } : {};
+  return { skill, chance: hitChance(g, g.player, t, skill !== 'heavy', mods) };
+}
+
+/** A soul stone: a glowing crystal with a light of its class's colour. */
+function soulStone(form: FormId): THREE.Object3D {
+  const color = form === 'warrior' ? '#ff7a3a' : '#5ab8ff';
+  const g = new THREE.Group();
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.35), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.6, roughness: 0.2, flatShading: true }));
+  gem.position.y = 0.8;
+  gem.scale.y = 1.6;
+  gem.name = 'gem';
+  const light = new THREE.PointLight(color, 6, 7, 1.8);
+  light.position.y = 1.2;
+  g.add(gem, light);
+  return g;
 }
 
 function aimTargets(g: Game, skill: SkillId): Pos[] {
@@ -110,8 +163,8 @@ function aimTargets(g: Game, skill: SkillId): Pos[] {
 function showAim(): void {
   if (!run?.aim) { marks.hide(); return; }
   const { skill, at } = run.aim;
-  marks.show(at, castable(run.g, skill, at), skill === 'blizzard');
-  hud.render(run.g, skill);
+  marks.show(at, castable(run.g, skill, at), skill === 'blizzard' || skill === 'leap');
+  hud.render(run.g, aimInfo(run.g, skill, at));
 }
 
 const raycaster = new THREE.Raycaster();
@@ -132,7 +185,7 @@ async function boot(): Promise<void> {
     number: (n) => {
       if (!run) return;
       if (run.g.offer) { const card = run.g.offer[n - 1]; if (card) send({ a: 'pick', card }); return; }
-      const skill = SKILL_ORDER[n - 1];
+      const skill = FORMS[run.g.form].skills[n - 1];
       if (skill) beginAim(skill);
     },
     cycle: () => {
@@ -146,6 +199,7 @@ async function boot(): Promise<void> {
     confirm: () => { if (run?.aim) send({ a: 'cast', skill: run.aim.skill, at: run.aim.at }); },
     cancel: () => { if (run) { run.aim = null; marks.hide(); hud.render(run.g, null); } },
     restart: () => { if (run?.g.over) startRun(kit, lib); },
+    sheet: () => { if (run) { hud.sheetOpen = !hud.sheetOpen; hud.render(run.g, null); } },
     hover: (e) => { if (!run?.aim) return; const c = cellUnderMouse(e); if (c) { run.aim.at = c; showAim(); } },
     click: (e) => { if (!run?.aim) return; const c = cellUnderMouse(e); if (c) { run.aim.at = c; send({ a: 'cast', skill: run.aim.skill, at: c }); } },
     wheel: (d) => stage.zoom(d),
@@ -174,6 +228,12 @@ function tick(r: Run, dt: number): void {
   }
   r.fx.update(dt);
   r.ground.update(dt);
+  for (const [k, stone] of r.souls) {
+    const [x, y] = k.split(',').map(Number) as [number, number];
+    stone.visible = r.g.seen[y * r.g.floor.w + x] === 1;
+    const gem = stone.getObjectByName('gem');
+    if (gem) { gem.rotation.y += dt * 1.4; gem.position.y = 0.8 + Math.sin(performance.now() / 500) * 0.08; }
+  }
   const pf = r.figures.get(0);
   if (pf) {
     r.lights.update(dt, pf.root.position, r.g.seen);

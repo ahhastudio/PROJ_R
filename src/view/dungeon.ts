@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { idx, isFloor } from '../sim/floor';
+import { idx, isClear, isCover } from '../sim/floor';
 import type { Floor } from '../sim/types';
 import { CELL, cellToWorld } from './scene';
 
 /** Quaternius Modular Dungeon pieces used for the floor. */
-export interface DungeonKit { floor: THREE.Mesh; wall: THREE.Mesh; column: THREE.Mesh; torch: THREE.Object3D }
+export interface DungeonKit { floor: THREE.Mesh; wall: THREE.Mesh; column: THREE.Mesh; torch: THREE.Object3D; crate: THREE.Mesh; barrel: THREE.Mesh }
 
 const BRIGHTEN = 1.7;
 /** height of a cut-away wall on the camera side */
@@ -25,7 +25,7 @@ export async function loadDungeonKit(base: string): Promise<DungeonKit> {
     for (const mat of mats) { mat.color.multiplyScalar(BRIGHTEN); mat.roughness = 0.9; mat.metalness = 0; }
     return m;
   };
-  return { floor: mesh('Floor_Modular'), wall: mesh('Wall_Modular'), column: mesh('Column'), torch: find('Torch') };
+  return { floor: mesh('Floor_Modular'), wall: mesh('Wall_Modular'), column: mesh('Column'), torch: find('Torch'), crate: mesh('Crate'), barrel: mesh('Barrel') };
 }
 
 type Fog = 0 | 1 | 2; // unseen, remembered, in sight
@@ -46,19 +46,27 @@ export class DungeonView {
     const floors: [number, THREE.Matrix4][] = [];
     const walls: [number, THREE.Matrix4][] = [];
     const caps: [number, THREE.Matrix4][] = [];
+    const crates: [number, THREE.Matrix4][] = [];
+    const barrels: [number, THREE.Matrix4][] = [];
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
     const up = new THREE.Vector3(0, 1, 0);
     for (let y = 0; y < f.h; y++) for (let x = 0; x < f.w; x++) {
       const i = idx(f, x, y);
-      if (isFloor(f, x, y)) {
+      if (isClear(f, x, y)) {
         cellToWorld(x, y, p).y = -0.13;
         floors.push([i, m.compose(p, q.identity(), s).clone()]);
+        if (isCover(f, x, y)) {
+          // waist-high cover: a crate or a barrel, turned a little
+          cellToWorld(x, y, p).y = 0;
+          q.setFromAxisAngle(up, ((x * 7 + y * 13) % 8) * 0.4);
+          ((x + y) % 2 ? crates : barrels).push([i, m.compose(p, q, new THREE.Vector3(1.4, 1.4, 1.4)).clone()]);
+        }
         continue;
       }
       // a wall cell gets a panel on each side that faces floor, and a dark cap if it touches floor at all
       let touches = false;
       for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0]] as const) {
-        if (!isFloor(f, x + dx, y + dy)) continue;
+        if (!isClear(f, x + dx, y + dy)) continue;
         touches = true;
         cellToWorld(x, y, p);
         p.x += dx * (CELL / 2 - 0.22);
@@ -69,10 +77,10 @@ export class DungeonView {
         q.setFromAxisAngle(up, dx !== 0 ? Math.PI / 2 : 0);
         walls.push([idx(f, x + dx, y + dy), m.compose(p, q, s).clone()]);
       }
-      if (!touches) for (const [dx, dy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) if (isFloor(f, x + dx, y + dy)) touches = true;
+      if (!touches) for (const [dx, dy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) if (isClear(f, x + dx, y + dy)) touches = true;
       if (touches) {
         // a thin dark lid over the panels: from above, wall mass reads as solid black
-        cellToWorld(x, y, p).y = isFloor(f, x, y - 1) ? LOW_H + 0.04 : 2.04;
+        cellToWorld(x, y, p).y = isClear(f, x, y - 1) ? LOW_H + 0.04 : 2.04;
         caps.push([i, m.compose(p, q.identity(), new THREE.Vector3(CELL, 0.08, CELL)).clone()]);
       }
     }
@@ -80,6 +88,8 @@ export class DungeonView {
     this.add(kit.wall.geometry, kit.wall.material, walls, false);
     const capMat = new THREE.MeshStandardMaterial({ color: '#0b0a0d', roughness: 1 });
     this.add(new THREE.BoxGeometry(1, 1, 1), capMat, caps, false);
+    this.add(kit.crate.geometry, kit.crate.material, crates, false);
+    this.add(kit.barrel.geometry, kit.barrel.material, barrels, false);
     for (const t of f.torches) {
       const pos = cellToWorld(t.x, t.y).add(new THREE.Vector3(t.dx * (CELL / 2 - 0.05), 1.5, t.dy * (CELL / 2 - 0.05)));
       this.torchSpots.push({ pos, cell: idx(f, t.x + t.dx, t.y + t.dy) });

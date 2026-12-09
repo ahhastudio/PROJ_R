@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Beat, Pos } from '../sim/types';
-import type { Figure } from './figures';
+import { STEP_TIME, type Figure } from './figures';
+import type { GroundFx } from './groundFx';
 import type { FxHandle, PixelFxLayer } from './pixelFx';
 import { CELL, cellToWorld } from './scene';
 
@@ -11,6 +12,7 @@ const BOLT_SPEED = 26;
 
 export interface BeatHost {
   fx: PixelFxLayer;
+  ground: GroundFx;
   scene: THREE.Object3D;
   camera: THREE.Camera;
   figure(id: number): Figure | undefined;
@@ -36,28 +38,38 @@ export class BeatPlayer {
   play(beats: Beat[]): void {
     this.queue = [];
     this.t = 0;
-    let start = 0;
+    let start = 0, prevStart = 0, prevOnlyMoves = false, end = 0;
     const phases = [...new Set(beats.map((b) => b.phase))].sort((a, b) => a - b);
     for (const ph of phases) {
       const list = beats.filter((b) => b.phase === ph);
+      const onlyMoves = list.every((b) => b.k === 'move');
+      // foes walk at the same time as the player's step; their blows wait for it to land
+      const moveAt = prevOnlyMoves ? prevStart : start;
       let lead = 0;
       const cast = list.find((b) => b.k === 'cast');
       const bolt = list.find((b) => b.k === 'bolt');
       if (cast) lead = CAST_LEAD;
       if (bolt && bolt.k === 'bolt') lead += flightTime(bolt.from, bolt.to);
       if (list.some((b) => b.k === 'attack')) lead = Math.max(lead, 0.14);
-      let last = start;
+      let last = start, other = false;
       for (const b of list) {
-        const early = b.k === 'cast' || b.k === 'move' || b.k === 'attack' || b.k === 'thaw';
-        const at = start + (b.k === 'bolt' ? CAST_LEAD : early ? 0 : lead + b.depth * CHAIN_STEP);
+        let at: number;
+        if (b.k === 'move') { at = moveAt; end = Math.max(end, at + STEP_TIME); }
+        else {
+          const early = b.k === 'cast' || b.k === 'attack' || b.k === 'thaw';
+          at = start + (b.k === 'bolt' ? CAST_LEAD : early ? 0 : lead + b.depth * CHAIN_STEP);
+          last = Math.max(last, at);
+          other = true;
+        }
         this.queue.push({ at, run: () => this.apply(b) });
-        last = Math.max(last, at);
       }
-      const tail = list.some((b) => b.k === 'move') ? 0.17 : 0.12;
-      start = last + tail;
+      prevStart = start;
+      prevOnlyMoves = onlyMoves;
+      start = onlyMoves ? start + STEP_TIME * 0.8 : last + 0.12;
+      if (other) end = Math.max(end, last + 0.12);
     }
     this.queue.sort((a, b) => a.at - b.at);
-    this.end = start;
+    this.end = end;
   }
 
   update(dt: number): void {
@@ -93,7 +105,11 @@ export class BeatPlayer {
         if (!f) break;
         if (b.skill !== 'nova') f.face(cellToWorld(b.at.x, b.at.y));
         f.cast();
-        if (b.skill === 'nova') fx.play('nova', f.root.position.clone(), { delay: 0.1 });
+        if (b.skill === 'nova') {
+          h.ground.nova(f.root.position.clone(), 0.12);
+          fx.play('chill', f.root.position.clone().setY(0.3), { delay: 0.12, scale: 0.8 });
+          h.shake(0.12);
+        }
         break;
       }
       case 'bolt': this.fly(b.from, b.to, 1); break;

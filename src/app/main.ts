@@ -9,6 +9,7 @@ import { FloatTexts, Hud } from '../ui/hud';
 import { BeatPlayer } from '../view/beats';
 import { DungeonView, loadDungeonKit, type DungeonKit } from '../view/dungeon';
 import { Figure, FigureLibrary } from '../view/figures';
+import { GroundFx } from '../view/groundFx';
 import { DungeonLights } from '../view/lights';
 import { TargetMarks } from '../view/marks';
 import { PixelFxLayer } from '../view/pixelFx';
@@ -27,6 +28,7 @@ interface Run {
   g: Game;
   world: THREE.Group;
   fx: PixelFxLayer;
+  ground: GroundFx;
   figures: Map<number, Figure>;
   dungeon: DungeonView;
   lights: DungeonLights;
@@ -36,6 +38,7 @@ interface Run {
 
 let run: Run | null = null;
 let demo: ((dt: number) => void) | null = null;
+let heldStep: () => [number, number] | null = () => null;
 let shake = 0;
 const marks = new TargetMarks();
 stage.scene.add(marks.group);
@@ -45,25 +48,26 @@ function startRun(kit: DungeonKit, lib: FigureLibrary): void {
   const g = newGame({ seed: Number(params.get('seed') ?? Math.floor(Math.random() * 1e9)), allCards: params.get('cards') === 'all', pack: params.has('pack') });
   const world = new THREE.Group();
   const fx = new PixelFxLayer(Number(params.get('fx') ?? 1), Number(params.get('glow') ?? 0.6));
+  const ground = new GroundFx();
   const dungeon = new DungeonView(g.floor, kit);
   const lights = new DungeonLights(dungeon.torchSpots, fx);
-  world.add(dungeon.group, fx.group, lights.group);
+  world.add(dungeon.group, fx.group, ground.group, lights.group);
   const figures = new Map<number, Figure>();
   for (const u of g.units) {
     const f = new Figure(lib, u.kind);
     f.place(cellToWorld(u.x, u.y));
-    if (u.kind !== 'player') f.root.rotation.y = Math.random() * Math.PI * 2;
+    if (u.kind !== 'player') f.setYaw(Math.random() * Math.PI * 2);
     figures.set(u.id, f);
     world.add(f.root);
   }
   stage.scene.add(world);
   const beats = new BeatPlayer({
-    fx, scene: world, camera: stage.camera,
+    fx, ground, scene: world, camera: stage.camera,
     figure: (id) => figures.get(id),
     floatText: (p, text, kind) => floats.add(p.x, p.y, p.z, text, kind),
     shake: (a) => { shake = Math.max(shake, a); },
   });
-  run = { g, world, fx, figures, dungeon, lights, beats, aim: null };
+  run = { g, world, fx, ground, figures, dungeon, lights, beats, aim: null };
   dungeon.updateFog(g.seen, g.visible);
   hud.render(g, null);
   if (params.get('demo') === 'fx') demo = fxDemo(fx, cellToWorld(g.player.x, g.player.y));
@@ -122,7 +126,7 @@ function cellUnderMouse(e: MouseEvent): Pos | null {
 async function boot(): Promise<void> {
   const [kit, lib] = await Promise.all([loadDungeonKit(BASE), FigureLibrary.load(BASE)]);
   startRun(kit, lib);
-  bindInput({
+  heldStep = bindInput({
     step: (dx, dy) => { if (run?.aim) return; send({ a: 'step', dx, dy }); },
     wait: () => { if (!run?.aim) send({ a: 'wait' }); },
     number: (n) => {
@@ -160,12 +164,16 @@ const tmp = new THREE.Vector3();
 function tick(r: Run, dt: number): void {
   r.beats.update(dt);
   if (pending && !r.beats.busy) { const a = pending; pending = null; send(a); }
+  // a held step key keeps walking, one cell as soon as the last turn has played
+  const hold = heldStep();
+  if (hold && !pending && !r.beats.busy && !r.aim && !r.g.offer && !r.g.over) send({ a: 'step', dx: hold[0], dy: hold[1] });
   demo?.(dt);
   for (const [id, f] of r.figures) {
     f.update(dt);
     if (f.gone) { r.world.remove(f.root); r.figures.delete(id); }
   }
   r.fx.update(dt);
+  r.ground.update(dt);
   const pf = r.figures.get(0);
   if (pf) {
     r.lights.update(dt, pf.root.position, r.g.seen);

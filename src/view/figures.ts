@@ -21,17 +21,21 @@ export class FigureLibrary {
   spawn(): THREE.Object3D { return cloneSkinned(this.scene); }
 }
 
-interface Look { body: string; height: number; girth: number; idle: string; walk: string; attack: string; emissive?: string }
+interface Look { body: string; height: number; girth: number; idle: string; walk: string; walkPace: number; attack: string; emissive?: string }
 
 /** Dummy foes are the mannequin made small or big. */
 const LOOKS: Record<UnitKind, Look> = {
-  player: { body: '#8e9bb0', height: 1.75, girth: 1.2, idle: 'Spell_Simple_Idle_Loop', walk: 'Jog_Fwd_Loop', attack: 'Punch_Jab', emissive: '#0c1622' },
-  imp: { body: '#8a3b2a', height: 1.15, girth: 1.25, idle: 'Zombie_Idle_Loop', walk: 'Zombie_Walk_Fwd_Loop', attack: 'Zombie_Scratch' },
-  brute: { body: '#4b5243', height: 2.45, girth: 1.75, idle: 'Zombie_Idle_Loop', walk: 'Zombie_Walk_Fwd_Loop', attack: 'Melee_Hook' },
+  player: { body: '#8e9bb0', height: 1.75, girth: 1.2, idle: 'Spell_Simple_Idle_Loop', walk: 'Jog_Fwd_Loop', walkPace: 1.7, attack: 'Punch_Jab', emissive: '#0c1622' },
+  imp: { body: '#8a3b2a', height: 1.15, girth: 1.25, idle: 'Zombie_Idle_Loop', walk: 'Zombie_Walk_Fwd_Loop', walkPace: 2.6, attack: 'Zombie_Scratch' },
+  brute: { body: '#4b5243', height: 2.45, girth: 1.75, idle: 'Zombie_Idle_Loop', walk: 'Zombie_Walk_Fwd_Loop', walkPace: 1.6, attack: 'Melee_Hook' },
 };
 
 const ICE = new THREE.Color('#7fd4ff');
-const STEP_TIME = 0.16;
+/** seconds one cell takes; the jog plays fast enough that feet keep up with the floor */
+export const STEP_TIME = 0.24;
+const TURN_RATE = 16;
+/** a short pause between steps keeps the walk going instead of dropping to idle */
+const WALK_HOLD = 0.12;
 
 /** One animated figure on the grid. */
 export class Figure {
@@ -44,6 +48,8 @@ export class Figure {
   private moveFrom = new THREE.Vector3();
   private moveTo = new THREE.Vector3();
   private moveT = 1;
+  private yaw = 0;
+  private walkHold = 0;
   private oneShotLeft = 0;
   private flash = 0;
   private frozen = false;
@@ -81,6 +87,7 @@ export class Figure {
     const a = this.action(name);
     if (!a) return;
     a.reset().setLoop(THREE.LoopRepeat, Infinity).play();
+    a.timeScale = name === this.look.walk ? this.look.walkPace : 1;
     if (this.current && this.current !== a) this.current.crossFadeTo(a, 0.15, false);
     this.current = a;
     this.loopName = name;
@@ -99,6 +106,7 @@ export class Figure {
   }
 
   place(p: THREE.Vector3): void { this.root.position.copy(p); this.moveTo.copy(p); this.moveT = 1; }
+  setYaw(a: number): void { this.yaw = a; this.root.rotation.y = a; }
 
   moveTo3(p: THREE.Vector3): void {
     this.moveFrom.copy(this.root.position);
@@ -109,7 +117,7 @@ export class Figure {
 
   face(p: THREE.Vector3): void {
     const dx = p.x - this.root.position.x, dz = p.z - this.root.position.z;
-    if (Math.abs(dx) + Math.abs(dz) > 1e-3) this.root.rotation.y = Math.atan2(dx, dz);
+    if (Math.abs(dx) + Math.abs(dz) > 1e-3) this.yaw = Math.atan2(dx, dz);
   }
 
   attack(): void { this.playOnce(this.look.attack, 1.6); }
@@ -130,9 +138,14 @@ export class Figure {
     if (this.moveT < 1) {
       this.moveT = Math.min(1, this.moveT + dt / STEP_TIME);
       this.root.position.lerpVectors(this.moveFrom, this.moveTo, this.moveT);
-    }
+      this.walkHold = WALK_HOLD;
+    } else this.walkHold = Math.max(0, this.walkHold - dt);
+    // turn toward the facing the shortest way round, quickly but not in a snap
+    let d = this.yaw - this.root.rotation.y;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    this.root.rotation.y += d * Math.min(1, dt * TURN_RATE);
     if (this.oneShotLeft > 0) this.oneShotLeft -= dt;
-    if (!this.dead && this.oneShotLeft <= 0) this.playLoop(this.moveT < 1 ? this.look.walk : this.look.idle);
+    if (!this.dead && this.oneShotLeft <= 0) this.playLoop(this.walkHold > 0 ? this.look.walk : this.look.idle);
     this.mixer.update(this.frozen ? 0 : dt);
     if (this.dead && this.oneShotLeft <= 0) this.deadFade = Math.min(1, this.deadFade + dt * 1.2);
     this.flash = Math.max(0, this.flash - dt);

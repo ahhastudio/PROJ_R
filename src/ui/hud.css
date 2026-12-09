@@ -1,0 +1,47 @@
+
+:root {
+  --t-fg: #c8f0d8;
+  --t-dim: #5f7f6c;
+  --t-hot: #ffe48a;
+  --t-cold: #7fd4ff;
+  --t-bad: #ff6a5a;
+  --t-bg: rgba(4, 10, 8, 0.82);
+  --t-line: rgba(120, 220, 160, 0.28);
+}
+
+html, body { margin: 0; height: 100%; background: #030306; overflow: hidden; }
+#app { position: fixed; inset: 0; }
+#app canvas { display: block; width: 100%; height: 100%; }
+
+.hud { position: fixed; inset: 0; pointer-events: none; font: 13px/1.45 'Galmuri', monospace; color: var(--t-fg); letter-spacing: 0.02em; }
+.hud .panel { position: absolute; background: var(--t-bg); border: 1px solid var(--t-line); padding: 6px 10px; text-shadow: 0 0 6px rgba(120, 255, 180, 0.35); }
+.hud .panel::after { content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 3px); }
+.hud .stats { left: 12px; top: 12px; min-width: 220px; }
+.hud .log { left: 12px; bottom: 12px; width: 420px; color: var(--t-dim); }
+.hud .log .new { color: var(--t-fg); }
+.hud .skills { left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 14px; white-space: nowrap; }
+.hud .skill.cd { color: var(--t-dim); }
+.hud .skill.aim { color: #031008; background: var(--t-fg); padding: 0 4px; }
+.hud .skill .k { color: var(--t-hot); }
+.hud .skill.aim .k { color: #031008; }
+.hud .cards { right: 12px; top: 12px; min-width: 200px; }
+.hud .cards .row { display: flex; justify-content: space-between; gap: 12px; }
+.hud .cards .type { color: var(--t-dim); }
+.hud .gauge { letter-spacing: -0.05em; }
+.hud .hp { color: var(--t-bad); }
+.hud .xp { color: var(--t-hot); }
+.hud .title { background: var(--t-fg); color: #031008; padding: 0 6px; margin: -2px -4px 4px; display: inline-block; }
+
+.hud .offer { left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: 380px; padding: 10px 14px; }
+.hud .offer .pick { padding: 4px 0; border-top: 1px solid var(--t-line); }
+.hud .offer .pick .k { color: var(--t-hot); }
+.hud .offer .pick .desc { color: var(--t-dim); }
+.hud .result { left: 50%; top: 40%; transform: translate(-50%, -50%); font-size: 18px; padding: 10px 18px; }
+.hud .hidden { display: none; }
+
+.float { position: fixed; pointer-events: none; font: 14px 'Galmuri', monospace; transform: translate(-50%, -50%); text-shadow: 0 0 4px #000, 0 0 8px #000; }
+.float.dmg { color: #fff; }
+.float.cold { color: var(--t-cold); }
+.float.hurt { color: var(--t-bad); }
+.float.info { color: var(--t-hot); }

@@ -1,6 +1,6 @@
 import { pickCard } from './cards';
 import { checkLevel, foesAlive, inBlizzard, runChain, unitAt, type ChainEvent } from './chain';
-import { BLIZZARD, BOLT, NOVA, SKILLS } from './defs';
+import { BLIZZARD, BOLT, FOES, NOVA, SKILLS } from './defs';
 import { canStep, chebyshev, distanceMap, isFloor, ray, sees, STEPS } from './floor';
 import { canSee, updateSight } from './game';
 import type { Action, Beat, Game, Pos, SkillId, Unit } from './types';
@@ -119,6 +119,7 @@ function foesTurn(g: Game, emit: (b: Beat) => void): void {
       emit({ k: 'attack', unit: u.id, target: p.id, phase, depth: 0 });
       p.hp -= u.melee;
       emit({ k: 'hit', unit: p.id, dmg: u.melee, cold: false, hp: Math.max(0, p.hp), phase, depth: 0 });
+      g.log.push(`${FOES[u.kind as keyof typeof FOES].name} 공격 ${u.melee}`);
       continue;
     }
     dist ??= distanceMap(g.floor, p);

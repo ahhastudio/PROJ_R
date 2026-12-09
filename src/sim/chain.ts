@@ -72,6 +72,7 @@ function onHit(g: Game, ev: Extract<ChainEvent, { e: 'hit' }>, q: ChainEvent[], 
 
 function onFreeze(g: Game, ev: Extract<ChainEvent, { e: 'freeze' }>, phase: number, emit: Emit): void {
   emit({ k: 'freeze', unit: ev.target.id, phase, depth: ev.depth });
+  if (ev.target.kind !== 'player') g.log.push(`${FOES[ev.target.kind].name} 빙결`);
   if (g.cards.winter < 1) return;
   for (const b of g.blizzards) {
     if (!inBlizzard(b, ev.target)) continue;
@@ -88,6 +89,7 @@ function onKill(g: Game, ev: Extract<ChainEvent, { e: 'kill' }>, q: ChainEvent[]
   const rank = g.cards.shatter;
   const shatter = rank > 0 && (ev.wasFrozen || (rank >= 3 && ev.src === 'shard'));
   emit({ k: 'die', unit: t.id, shatter, phase, depth: ev.depth });
+  if (t.kind !== 'player') g.log.push(`${FOES[t.kind].name} 처치${shatter ? ' · 파쇄' : ''}`);
   if (t.kind !== 'player') gainXp(g, FOES[t.kind].xp, phase, ev.depth, emit);
   if (!shatter) return;
   const dirs = rank >= 2 ? STEPS : STEPS.slice(0, 4);
@@ -123,4 +125,5 @@ export function checkLevel(g: Game, phase: number, depth: number, emit: Emit): v
   const offer = makeOffer(g);
   g.offer = offer.length ? offer : null;
   emit({ k: 'level', level: g.level, phase, depth });
+  g.log.push(`레벨 ${g.level}`);
 }

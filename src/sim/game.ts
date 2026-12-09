@@ -3,7 +3,7 @@ import { CARD_ORDER, CARDS, FOES, PLAYER } from './defs';
 import { center, fieldOfView, idx, isFloor, makeFloor } from './floor';
 import type { CardId, FoeKind, Game, Unit } from './types';
 
-export interface NewGameOptions { seed?: number; foes?: number; allCards?: boolean }
+export interface NewGameOptions { seed?: number; foes?: number; allCards?: boolean; /** a sleeping pack in the first room, to try chains at once */ pack?: boolean }
 
 export function newGame(o: NewGameOptions = {}): Game {
   const rng = new Rng(o.seed ?? 1);
@@ -19,6 +19,7 @@ export function newGame(o: NewGameOptions = {}): Game {
     cooldowns: { bolt: 0, nova: 0, blizzard: 0 }, cards, xp: 0, level: 1, offer: null, round: 0,
     seen: new Uint8Array(floor.w * floor.h), visible: new Uint8Array(floor.w * floor.h), log: [], over: null, nextId: 1,
   };
+  if (o.pack) spawnPack(g);
   spawnFoes(g, o.foes ?? 14);
   updateSight(g);
   return g;
@@ -35,6 +36,17 @@ function spawnFoes(g: Game, count: number): void {
     const kind: FoeKind = g.rng.next() < 0.3 ? 'brute' : 'imp';
     addFoe(g, kind, s.x, s.y);
   }
+}
+
+function spawnPack(g: Game): void {
+  const r = g.floor.rooms[0]!, p = g.player;
+  const spots: { x: number; y: number }[] = [];
+  for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+    const d = Math.max(Math.abs(x - p.x), Math.abs(y - p.y));
+    if (d >= 2 && d <= 4) spots.push({ x, y });
+  }
+  g.rng.shuffle(spots);
+  spots.slice(0, 8).forEach((s, i) => addFoe(g, i < 2 ? 'brute' : 'imp', s.x, s.y));
 }
 
 export function addFoe(g: Game, kind: FoeKind, x: number, y: number): Unit {
